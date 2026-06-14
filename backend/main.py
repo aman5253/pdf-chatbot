@@ -8,56 +8,97 @@ import os
 import json
 from typing import Optional
 
-app = FastAPI(title="PDF Chatbot API")
+app = FastAPI(title="Document Chatbot API", docs_url="/api-docs")
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # In production, set this to your frontend URL
+    allow_origins=["*"],
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-# In-memory storage (resets on restart — fine for portfolio demo)
-pdf_store: dict[str, str] = {}
-
-
 class ChatRequest(BaseModel):
     session_id: str
+    pdf_text: str  # Keeping field name as pdf_text to remain compatible with existing API
     message: str
     history: list[dict] = []
 
-
 class ChatResponse(BaseModel):
     reply: str
-
 
 @app.get("/health")
 def health():
     return {"status": "ok"}
 
-
 @app.post("/upload")
-async def upload_pdf(file: UploadFile = File(...)):
-    if not file.filename.endswith(".pdf"):
-        raise HTTPException(status_code=400, detail="Only PDF files are supported.")
-
+async def upload_document(file: UploadFile = File(...)):
+    filename = file.filename.lower()
     contents = await file.read()
-    reader = pypdf.PdfReader(io.BytesIO(contents))
-
     text = ""
-    for page in reader.pages:
-        text += page.extract_text() or ""
+    pages = 1
+
+    if filename.endswith(".pdf"):
+        try:
+            reader = pypdf.PdfReader(io.BytesIO(contents))
+            for page in reader.pages:
+                text += page.extract_text() or ""
+            pages = len(reader.pages)
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=f"Failed to parse PDF: {str(e)}")
+            
+    elif filename.endswith(".docx"):
+        try:
+            import docx
+        except ImportError:
+            raise HTTPException(
+                status_code=500,
+                detail="Word document support is currently unavailable on the server (missing python-docx)."
+            )
+        try:
+            doc = docx.Document(io.BytesIO(contents))
+            text_list = []
+            for paragraph in doc.paragraphs:
+                if paragraph.text:
+                    text_list.append(paragraph.text)
+            for table in doc.tables:
+                for row in table.rows:
+                    row_text = [cell.text for cell in row.cells if cell.text]
+                    if row_text:
+                        text_list.append(" | ".join(row_text))
+            text = "\n".join(text_list)
+            # Estimate pages (approx 300 words per page)
+            words = len(text.split())
+            pages = max(1, words // 300)
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=f"Failed to parse Word document: {str(e)}")
+            
+    elif filename.endswith((".txt", ".md", ".csv", ".json", ".xml", ".html", ".css", ".js", ".py")):
+        try:
+            text = contents.decode("utf-8", errors="ignore")
+            # Estimate pages (approx 1500 characters per page)
+            pages = max(1, len(text) // 1500)
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=f"Failed to read text file: {str(e)}")
+            
+    else:
+        # Fallback text try
+        try:
+            text = contents.decode("utf-8")
+            pages = max(1, len(text) // 1500)
+        except Exception:
+            raise HTTPException(
+                status_code=400, 
+                detail="Unsupported file format. Supported formats: PDF, DOCX, TXT, MD, CSV, JSON"
+            )
 
     if not text.strip():
-        raise HTTPException(status_code=400, detail="Could not extract text from PDF.")
+        raise HTTPException(status_code=400, detail="Could not extract text from document.")
 
     # Truncate to ~100k chars to stay within context
     text = text[:100_000]
 
-    import uuid
     session_id = str(uuid.uuid4())
-    pdf_store[session_id] = text
 
     # Generate custom suggestions using Gemini
     api_key = os.environ.get("GEMINI_API_KEY")
@@ -101,21 +142,21 @@ Document text sample:
     return {
         "session_id": session_id,
         "filename": file.filename,
-        "pages": len(reader.pages),
+        "pages": pages,
         "characters": len(text),
-        "suggestions": suggestions
+        "suggestions": suggestions,
+        "text": text
     }
 
 
 @app.post("/chat", response_model=ChatResponse)
 async def chat(req: ChatRequest):
-    pdf_text = pdf_store.get(req.session_id)
+    pdf_text = req.pdf_text
     if not pdf_text:
-        # Check if we can extract session from request or database (currently in-memory)
-        raise HTTPException(status_code=404, detail="Session not found. Please upload a PDF first.")
+        raise HTTPException(status_code=400, detail="No document text provided in request.")
 
-    system_prompt = f"""You are a helpful assistant that answers questions about a PDF document.
-Here is the full content of the PDF:
+    system_prompt = f"""You are a helpful assistant that answers questions about a document.
+Here is the full content of the document:
 
 <document>
 {pdf_text}

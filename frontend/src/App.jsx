@@ -12,6 +12,7 @@ function UploadIcon() {
   );
 }
 
+
 function SendIcon() {
   return (
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -21,98 +22,101 @@ function SendIcon() {
   );
 }
 
-function FileIcon() {
+function FileIcon({ size = 16 }) {
   return (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
       <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
       <polyline points="14 2 14 8 20 8" />
     </svg>
   );
 }
 
+function TrashIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <polyline points="3 6 5 6 21 6" />
+      <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+      <line x1="10" y1="11" x2="10" y2="17" />
+      <line x1="14" y1="11" x2="14" y2="17" />
+    </svg>
+  );
+}
+
 export default function App() {
-  const [session, setSession] = useState(() => {
+  const [conversations, setConversations] = useState(() => {
     try {
-      const saved = localStorage.getItem("docchat_session");
-      return saved ? JSON.parse(saved) : null;
-    } catch {
-      return null;
-    }
-  });
-  const [messages, setMessages] = useState(() => {
-    try {
-      const saved = localStorage.getItem("docchat_messages");
+      const saved = localStorage.getItem("docchat_conversations");
       return saved ? JSON.parse(saved) : [];
     } catch {
       return [];
     }
   });
-  const [suggestions, setSuggestions] = useState(() => {
+
+  const [activeConvId, setActiveConvId] = useState(() => {
     try {
-      const saved = localStorage.getItem("docchat_suggestions");
-      return saved ? JSON.parse(saved) : [
-        "Summarize this document",
-        "What are the key points?",
-        "Find anything about pricing"
-      ];
+      return localStorage.getItem("docchat_active_conv_id") || "";
     } catch {
-      return [
-        "Summarize this document",
-        "What are the key points?",
-        "Find anything about pricing"
-      ];
+      return "";
     }
   });
+
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [loadingStatus, setLoadingStatus] = useState("");
   const [uploading, setUploading] = useState(false);
   const [uploadStatus, setUploadStatus] = useState("");
   const [dragOver, setDragOver] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+
   const fileInputRef = useRef(null);
   const messagesEndRef = useRef(null);
 
+  // Derive active conversation
+  const activeConv = conversations.find(c => c.id === activeConvId);
+  const session = activeConv ? activeConv.session : null;
+  const messages = activeConv ? activeConv.messages : [];
+  const suggestions = activeConv ? activeConv.suggestions : [
+    "Summarize this document",
+    "What are the key points?",
+    "Find anything about pricing"
+  ];
+
+  // Scroll to bottom of chat
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages]);
+  }, [messages, loading]);
+
+  // Sync to local storage
+  useEffect(() => {
+    localStorage.setItem("docchat_conversations", JSON.stringify(conversations));
+  }, [conversations]);
 
   useEffect(() => {
-    if (session) {
-      localStorage.setItem("docchat_session", JSON.stringify(session));
+    if (activeConvId) {
+      localStorage.setItem("docchat_active_conv_id", activeConvId);
     } else {
-      localStorage.removeItem("docchat_session");
+      localStorage.removeItem("docchat_active_conv_id");
     }
-  }, [session]);
-
-  useEffect(() => {
-    if (messages.length > 0) {
-      localStorage.setItem("docchat_messages", JSON.stringify(messages));
-    } else {
-      localStorage.removeItem("docchat_messages");
-    }
-  }, [messages]);
-
-  useEffect(() => {
-    if (suggestions && suggestions.length > 0) {
-      localStorage.setItem("docchat_suggestions", JSON.stringify(suggestions));
-    } else {
-      localStorage.removeItem("docchat_suggestions");
-    }
-  }, [suggestions]);
+  }, [activeConvId]);
 
   const handleFile = async (file) => {
-    if (!file || !file.name.endsWith(".pdf")) {
-      alert("Please upload a PDF file.");
+    if (!file) return;
+
+    const allowedExtensions = [".pdf", ".docx", ".txt", ".md", ".csv", ".json"];
+    const ext = file.name.substring(file.name.lastIndexOf(".")).toLowerCase();
+    if (!allowedExtensions.includes(ext)) {
+      alert("Unsupported file format. Supported formats: PDF, DOCX, TXT, MD, CSV, JSON");
       return;
     }
+
     setUploading(true);
-    setUploadStatus("📂 Reading PDF bytes...");
+    setUploadStatus("📂 Reading file...");
 
     const uploadStatuses = [
-      "📂 Reading PDF bytes...",
-      "⚙️ Extracting text and parsing pages...",
-      "🔍 Validating document integrity...",
-      "🚀 Creating secure session on server..."
+      "📂 Reading file bytes...",
+      "⚙️ Extracting text...",
+      "🔍 Parsing content structure...",
+      "🚀 Creating session on server..."
     ];
     let uploadIdx = 0;
     const uploadInterval = setInterval(() => {
@@ -129,14 +133,26 @@ export default function App() {
         throw new Error(err.detail || "Upload failed");
       }
       const data = await res.json();
-      setSession(data);
-      if (data.suggestions && data.suggestions.length > 0) {
-        setSuggestions(data.suggestions);
-      }
-      setMessages([{
-        role: "assistant",
-        content: `✅ Loaded **${data.filename}** (${data.pages} pages). Ask me anything about it!`
-      }]);
+      
+      const newConv = {
+        id: data.session_id,
+        title: file.name,
+        session: data,
+        messages: [{
+          role: "assistant",
+          content: `✅ Loaded **${file.name}** (${data.pages} pages). Ask me anything about it!`
+        }],
+        suggestions: data.suggestions && data.suggestions.length > 0 ? data.suggestions : [
+          "Summarize this document",
+          "What are the key points?",
+          "Find anything about pricing"
+        ],
+        updatedAt: new Date().toISOString()
+      };
+
+      setConversations(prev => [newConv, ...prev]);
+      setActiveConvId(newConv.id);
+      setSidebarOpen(false);
     } catch (e) {
       alert(e.message);
     } finally {
@@ -151,20 +167,25 @@ export default function App() {
     handleFile(e.dataTransfer.files[0]);
   };
 
-  const sendMessage = async () => {
+  const sendMessage = async (e) => {
+    if (e) e.preventDefault();
     if (!input.trim() || !session || loading) return;
+
     const userMsg = { role: "user", content: input };
-    const newMessages = [...messages, userMsg];
-    setMessages(newMessages);
+    const updatedMessages = [...messages, userMsg];
+    
+    // Update active conversation locally with user message
+    updateActiveConvMessages(updatedMessages);
+    const query = input;
     setInput("");
     setLoading(true);
-    setLoadingStatus("🔍 Scanning PDF content...");
+    setLoadingStatus("🔍 Scanning document...");
 
     const statuses = [
-      "🔍 Scanning PDF content...",
-      "🧠 Analyzing relevant sections...",
-      "⚡ Formulating response with Gemini...",
-      "✍️ Polishing response..."
+      "🔍 Scanning document...",
+      "🧠 Analyzing context...",
+      "⚡ Generating answer from Gemini...",
+      "✍️ Formatting response..."
     ];
     let statusIdx = 0;
     const interval = setInterval(() => {
@@ -173,7 +194,7 @@ export default function App() {
     }, 1200);
 
     try {
-      const history = newMessages
+      const history = updatedMessages
         .slice(1) // skip the welcome message
         .slice(0, -1) // exclude the current message (sent separately)
         .map(m => ({ role: m.role, content: m.content }));
@@ -184,167 +205,252 @@ export default function App() {
         body: JSON.stringify({
           session_id: session.session_id,
           pdf_text: session.text,
-          message: input,
+          message: query,
           history,
         }),
       });
       if (!res.ok) throw new Error("Chat failed");
       const data = await res.json();
-      setMessages(prev => [...prev, { role: "assistant", content: data.reply }]);
-    } catch (e) {
-      setMessages(prev => [...prev, { role: "assistant", content: "Sorry, something went wrong. Please try again." }]);
+      updateActiveConvMessages([...updatedMessages, { role: "assistant", content: data.reply }]);
+    } catch (err) {
+      updateActiveConvMessages([...updatedMessages, { role: "assistant", content: "Sorry, I encountered an error communicating with the server. Please try again." }]);
     } finally {
       clearInterval(interval);
       setLoading(false);
     }
   };
 
-  const reset = () => {
-    localStorage.removeItem("docchat_session");
-    localStorage.removeItem("docchat_messages");
-    localStorage.removeItem("docchat_suggestions");
-    setSession(null);
-    setMessages([]);
-    setInput("");
-    setSuggestions([
-      "Summarize this document",
-      "What are the key points?",
-      "Find anything about pricing"
-    ]);
+  const deleteConversation = (id, e) => {
+    if (e) e.stopPropagation();
+    const updated = conversations.filter(c => c.id !== id);
+    setConversations(updated);
+    if (activeConvId === id) {
+      setActiveConvId(updated.length > 0 ? updated[0].id : "");
+    }
+  };
+
+  const startNewChat = () => {
+    setActiveConvId("");
+    setSidebarOpen(false);
+  };
+
+  const selectSuggestion = (t) => {
+    setInput(t);
   };
 
   return (
-    <div className="app-root" style={styles.root}>
-      <div className="app-sidebar" style={styles.sidebar}>
+    <div className="app-root">
+      {/* Mobile Top Bar Header */}
+      <div className="mobile-only mobile-header">
+        <button className="menu-toggle-btn" onClick={() => setSidebarOpen(true)}>
+          ☰
+        </button>
+        <div style={styles.logo}>
+          <span style={styles.logoMark}>⬡</span>
+          <span style={styles.logoText} className="truncate-text">
+            {session ? session.filename : "DocChat"}
+          </span>
+        </div>
+        <button 
+          className="mobile-new-chat-btn" 
+          onClick={startNewChat} 
+          title="New Chat"
+        >
+          ＋
+        </button>
+      </div>
+
+      {/* Mobile Sidebar backdrop overlay */}
+      {sidebarOpen && (
+        <div className="sidebar-backdrop" onClick={() => setSidebarOpen(false)} />
+      )}
+
+      {/* Sidebar (left sidebar on desktop, drawer on mobile) */}
+      <div className={`app-sidebar ${sidebarOpen ? "open" : ""}`} style={styles.sidebar}>
+        <div className="mobile-only" style={{ display: "flex", justifyContent: "flex-end", width: "100%", marginBottom: "-10px" }}>
+          <button className="close-drawer-btn" onClick={() => setSidebarOpen(false)}>
+            ✕ Close
+          </button>
+        </div>
+
         <div style={styles.logo}>
           <span style={styles.logoMark}>⬡</span>
           <span style={styles.logoText}>DocChat</span>
         </div>
-        <p className="tagline-text" style={styles.tagline}>Ask questions about any PDF document using AI.</p>
+        <p className="tagline-text" style={styles.tagline}>
+          Ask questions about PDF, Word, or text files using AI.
+        </p>
 
-        {session ? (
-          <>
-            {/* Desktop File Card */}
-            <div className="desktop-only" style={styles.fileCard}>
-              <div style={styles.fileCardHeader}>
-                <FileIcon />
-                <span style={styles.fileName}>{session.filename}</span>
-              </div>
-              <div style={styles.fileMeta}>{session.pages} pages · {(session.characters / 1000).toFixed(1)}k chars</div>
-              <button style={styles.resetBtn} onClick={reset}>Upload another PDF</button>
-            </div>
-            
-            {/* Mobile Compact File Card */}
-            <div className="mobile-only mobile-compact-card">
-              <FileIcon />
-              <span className="mobile-compact-filename">{session.filename}</span>
-              <button className="mobile-reset-btn" onClick={reset} title="Upload another PDF">✕</button>
-            </div>
-          </>
-        ) : (
-          <>
-            {/* Desktop Dropzone */}
-            <div
-              className="desktop-only"
-              style={{ ...styles.dropzone, ...(dragOver ? styles.dropzoneActive : {}) }}
-              onClick={() => fileInputRef.current?.click()}
-              onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
-              onDragLeave={() => setDragOver(false)}
-              onDrop={handleDrop}
-            >
-              <input ref={fileInputRef} type="file" accept=".pdf" style={{ display: "none" }}
-                onChange={e => handleFile(e.target.files[0])} />
-              {uploading ? (
-                <div style={styles.uploading}>
-                  <div style={styles.spinner} />
-                  <span>{uploadStatus}</span>
-                </div>
-              ) : (
-                <>
-                  <div style={styles.uploadIcon}><UploadIcon /></div>
-                  <p style={styles.dropText}>Drop a PDF here</p>
-                  <p style={styles.dropSub}>or click to browse</p>
-                </>
-              )}
-            </div>
+        {/* Hidden file input */}
+        <input 
+          ref={fileInputRef} 
+          type="file" 
+          accept=".pdf,.docx,.txt,.md,.csv,.json" 
+          style={{ display: "none" }}
+          onChange={e => handleFile(e.target.files[0])} 
+        />
 
-            {/* Mobile Upload Button */}
-            <div className="mobile-only">
-              <input ref={fileInputRef} type="file" accept=".pdf" style={{ display: "none" }}
-                onChange={e => handleFile(e.target.files[0])} />
-              <button className="mobile-upload-btn" onClick={() => fileInputRef.current?.click()}>
-                {uploading ? "Uploading..." : "+ Upload PDF"}
-              </button>
-            </div>
-          </>
+        {/* New Chat Button (Desktop) */}
+        {activeConvId && (
+          <button className="new-chat-btn desktop-only" onClick={startNewChat}>
+            ＋ New Chat
+          </button>
         )}
 
-        <div className="desktop-only sidebar-tips" style={styles.tips}>
-          <p style={styles.tipsTitle}>Try asking:</p>
-          {suggestions.map(t => (
-            <button key={t} style={styles.tipBtn}
-              onClick={() => session && setInput(t)}>"{t}"</button>
-          ))}
-        </div>
-      </div>
+        {/* File Card in Sidebar */}
+        {session && (
+          <div style={styles.fileCard}>
+            <div style={styles.fileCardHeader}>
+              <FileIcon />
+              <span style={styles.fileName}>{session.filename}</span>
+            </div>
+            <div style={styles.fileMeta}>
+              {session.pages} {session.pages === 1 ? "page" : "pages"} · {(session.characters / 1000).toFixed(1)}k chars
+            </div>
+            <button style={styles.resetBtn} onClick={() => deleteConversation(activeConvId)}>
+              Close Document
+            </button>
+          </div>
+        )}
 
-      <div className="app-main" style={styles.main}>
-        <div className="chat-area custom-scrollbar" style={styles.chatArea}>
-          {messages.length === 0 && (
-            <div style={styles.empty}>
-              <span style={styles.emptyIcon}>📄</span>
-              <p style={styles.emptyTitle}>Upload a PDF to get started</p>
-              <p style={styles.emptySub}>Your document stays in your session — nothing is stored permanently.</p>
-            </div>
-          )}
-          {messages.map((m, i) => (
-            <div key={i} style={{ ...styles.bubble, ...(m.role === "user" ? styles.userBubble : styles.aiBubble) }}>
-              {m.role === "assistant" && <div style={styles.aiLabel}>AI</div>}
-              <p style={styles.bubbleText}>{m.content}</p>
-            </div>
-          ))}
-          
-          {/* Welcome suggestions shown inside the chat log, perfect for mobile and desktop */}
-          {messages.length === 1 && (
-            <div className="welcome-suggestions">
-              {suggestions.map(t => (
-                <button key={t} className="suggestion-card"
-                  onClick={() => setInput(t)}>
-                  <span style={{ marginRight: "6px" }}>💡</span> {t}
-                </button>
+        {/* Conversations History List */}
+        {conversations.length > 0 && (
+          <div className="conv-section">
+            <p className="conv-section-title">Recent Chats</p>
+            <div className="conv-list custom-scrollbar">
+              {conversations.map(c => (
+                <div
+                  key={c.id}
+                  className={`conv-item ${c.id === activeConvId ? "active" : ""}`}
+                  onClick={() => {
+                    setActiveConvId(c.id);
+                    setSidebarOpen(false);
+                  }}
+                >
+                  <FileIcon />
+                  <span className="conv-title">{c.title}</span>
+                  <button
+                    className="conv-delete-btn"
+                    onClick={(e) => deleteConversation(c.id, e)}
+                    title="Delete Chat"
+                  >
+                    <TrashIcon />
+                  </button>
+                </div>
               ))}
             </div>
-          )}
+          </div>
+        )}
 
-          {loading && (
-            <div style={{ ...styles.bubble, ...styles.aiBubble }}>
-              <div style={styles.aiLabel}>AI</div>
-              <div style={styles.loadingContainer}>
-                <div style={styles.spinnerSmall} />
-                <span style={styles.loadingText}>{loadingStatus}</span>
+        {/* Sidebar Tips */}
+        {session && (
+          <div className="desktop-only sidebar-tips" style={styles.tips}>
+            <p style={styles.tipsTitle}>Try asking:</p>
+            {suggestions.map(t => (
+              <button key={t} style={styles.tipBtn} onClick={() => selectSuggestion(t)}>
+                "{t}"
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Main content area */}
+      <div className="app-main" style={styles.main}>
+        {/* If no active conversation, show the main upload screen */}
+        {!activeConvId ? (
+          <div style={styles.empty}>
+            <span style={styles.emptyIcon}>
+              {uploading ? (
+                <div className="spinner-large" />
+              ) : (
+                "📁"
+              )}
+            </span>
+            <p style={styles.emptyTitle}>
+              {uploading ? uploadStatus : "Upload a document to start"}
+            </p>
+            <p style={styles.emptySub}>
+              {uploading 
+                ? "Please wait while we process the document..." 
+                : "Select a PDF, Word doc (.docx), TXT, Markdown, CSV, or JSON file to start chatting."
+              }
+            </p>
+            
+            {!uploading && (
+              <div 
+                className="main-upload-area"
+                onClick={() => fileInputRef.current?.click()}
+                onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
+                onDragLeave={() => setDragOver(false)}
+                onDrop={handleDrop}
+                style={{
+                  ...styles.dropzone,
+                  width: "100%",
+                  maxWidth: "480px",
+                  marginTop: "24px",
+                  padding: "48px 24px",
+                  ...(dragOver ? styles.dropzoneActive : {})
+                }}
+              >
+                <div style={styles.uploadIcon}><UploadIcon /></div>
+                <p style={styles.dropText}>Drag & drop a file here</p>
+                <p style={styles.dropSub}>or click to browse local files</p>
               </div>
-            </div>
-          )}
-          <div ref={messagesEndRef} />
-        </div>
+            )}
+          </div>
+        ) : (
+          /* If there is an active conversation, show the chat feed */
+          <div className="chat-area custom-scrollbar" style={styles.chatArea}>
+            {messages.map((m, i) => (
+              <div key={i} style={{ ...styles.bubble, ...(m.role === "user" ? styles.userBubble : styles.aiBubble) }}>
+                {m.role === "assistant" && <div style={styles.aiLabel}>AI</div>}
+                <p style={styles.bubbleText}>{m.content}</p>
+              </div>
+            ))}
 
-        <div className="input-row" style={styles.inputRow}>
+            {/* Quick Suggestions for first message */}
+            {messages.length === 1 && (
+              <div className="welcome-suggestions">
+                {suggestions.map(t => (
+                  <button key={t} className="suggestion-card" onClick={() => selectSuggestion(t)}>
+                    <span style={{ marginRight: "6px" }}>💡</span> {t}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* Loading / Thinking indicator */}
+            {loading && (
+              <div style={{ ...styles.bubble, ...styles.aiBubble }}>
+                <div style={styles.aiLabel}>AI</div>
+                <div style={styles.loadingContainer}>
+                  <div style={styles.spinnerSmall} />
+                  <span style={styles.loadingText}>{loadingStatus}</span>
+                </div>
+              </div>
+            )}
+            <div ref={messagesEndRef} />
+          </div>
+        )}
+
+        {/* Message Input Box (Bottom) */}
+        <form className="input-row" style={styles.inputRow} onSubmit={sendMessage}>
           <input
             style={styles.input}
-            placeholder={session ? "Ask something about your PDF..." : "Upload a PDF first"}
+            placeholder={session ? "Ask something about your document..." : "Upload a document to start"}
             value={input}
             disabled={!session || loading}
             onChange={e => setInput(e.target.value)}
-            onKeyDown={e => e.key === "Enter" && sendMessage()}
           />
           <button
+            type="submit"
             style={{ ...styles.sendBtn, ...(!session || loading || !input.trim() ? styles.sendBtnDisabled : {}) }}
-            onClick={sendMessage}
             disabled={!session || loading || !input.trim()}
           >
             <SendIcon />
           </button>
-        </div>
+        </form>
       </div>
     </div>
   );
@@ -418,27 +524,12 @@ const styles = {
     fontSize: "12px",
     color: "#555",
   },
-  uploading: {
-    display: "flex",
-    flexDirection: "column",
-    alignItems: "center",
-    gap: "12px",
-    color: "#888",
-    fontSize: "13px",
-  },
-  spinner: {
-    width: "24px",
-    height: "24px",
-    border: "2px solid #333",
-    borderTopColor: "#7c6fcd",
-    borderRadius: "50%",
-    animation: "spin 0.8s linear infinite",
-  },
   fileCard: {
     background: "#1c1c26",
     border: "1px solid #2a2a38",
     borderRadius: "12px",
     padding: "16px",
+    width: "100%",
   },
   fileCardHeader: {
     display: "flex",
@@ -452,10 +543,13 @@ const styles = {
     fontWeight: "500",
     color: "#e0e0f0",
     wordBreak: "break-all",
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
   },
   fileMeta: {
     fontSize: "11px",
-    color: "#555",
+    color: "#888",
     marginBottom: "12px",
   },
   resetBtn: {
@@ -467,6 +561,7 @@ const styles = {
     padding: "6px 12px",
     cursor: "pointer",
     width: "100%",
+    transition: "all 0.2s",
   },
   tips: {
     marginTop: "auto",
@@ -558,11 +653,6 @@ const styles = {
     fontSize: "14px",
     color: "#d8d8e8",
     whiteSpace: "pre-wrap",
-  },
-  dots: {
-    display: "flex",
-    gap: "4px",
-    padding: "4px 0",
   },
   inputRow: {
     padding: "20px 40px",
