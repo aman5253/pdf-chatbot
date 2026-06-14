@@ -16,11 +16,18 @@ style.textContent = `
   .mobile-only {
     display: none !important;
   }
+  .truncate-text {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 150px;
+  }
 
   /* Structural Layout Classes */
   .app-root {
     display: flex;
     height: 100vh;
+    height: 100dvh;
     background: #0f0f13;
     color: #e8e8f0;
     overflow: hidden;
@@ -258,6 +265,7 @@ style.textContent = `
       top: 0 !important;
       left: 0 !important;
       height: 100vh !important;
+      height: 100dvh !important;
       width: 280px !important;
       min-width: 280px !important;
       max-width: 280px !important;
@@ -285,6 +293,7 @@ style.textContent = `
       left: 0;
       width: 100vw;
       height: 100vh;
+      height: 100dvh;
       background: rgba(0,0,0,0.6);
       z-index: 1000;
       backdrop-filter: blur(4px);
@@ -343,6 +352,7 @@ style.textContent = `
     
     .app-main {
       height: calc(100vh - 60px) !important;
+      height: calc(100dvh - 60px) !important;
     }
     
     .mobile-compact-card {

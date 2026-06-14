@@ -6,6 +6,7 @@ import pypdf
 import io
 import os
 import json
+import uuid
 from typing import Optional
 
 app = FastAPI(title="Document Chatbot API", docs_url="/api-docs")
