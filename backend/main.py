@@ -100,7 +100,7 @@ Be concise and direct. Quote relevant parts when helpful."""
     if not api_key:
         raise HTTPException(status_code=500, detail="GEMINI_API_KEY environment variable is not set.")
 
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key={api_key}"
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
     payload = {
         "contents": contents,
         "systemInstruction": {
