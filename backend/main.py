@@ -1,7 +1,7 @@
 from fastapi import FastAPI, UploadFile, File, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
-import anthropic
+import httpx
 import pypdf
 import io
 import os
@@ -19,8 +19,6 @@ app.add_middleware(
 
 # In-memory storage (resets on restart — fine for portfolio demo)
 pdf_store: dict[str, str] = {}
-
-client = anthropic.Anthropic(api_key=os.environ.get("ANTHROPIC_API_KEY"))
 
 
 class ChatRequest(BaseModel):
@@ -53,7 +51,7 @@ async def upload_pdf(file: UploadFile = File(...)):
     if not text.strip():
         raise HTTPException(status_code=400, detail="Could not extract text from PDF.")
 
-    # Truncate to ~100k chars to stay within Claude's context
+    # Truncate to ~100k chars to stay within context
     text = text[:100_000]
 
     import uuid
@@ -84,17 +82,39 @@ Here is the full content of the PDF:
 Answer questions based only on the document above. If the answer is not in the document, say so clearly.
 Be concise and direct. Quote relevant parts when helpful."""
 
-    # Build message history for multi-turn conversation
-    messages = []
+    # Build message history for Gemini (roles: user, model)
+    contents = []
     for msg in req.history:
-        messages.append({"role": msg["role"], "content": msg["content"]})
-    messages.append({"role": "user", "content": req.message})
+        role = "model" if msg["role"] == "assistant" else "user"
+        contents.append({
+            "role": role,
+            "parts": [{"text": msg["content"]}]
+        })
+    contents.append({
+        "role": "user",
+        "parts": [{"text": req.message}]
+    })
 
-    response = client.messages.create(
-        model="claude-3-5-sonnet-latest",
-        max_tokens=1024,
-        system=system_prompt,
-        messages=messages,
-    )
+    # Call Gemini API
+    api_key = os.environ.get("GEMINI_API_KEY")
+    if not api_key:
+        raise HTTPException(status_code=500, detail="GEMINI_API_KEY environment variable is not set.")
 
-    return ChatResponse(reply=response.content[0].text)
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key={api_key}"
+    payload = {
+        "contents": contents,
+        "systemInstruction": {
+            "parts": [{"text": system_prompt}]
+        }
+    }
+
+    async with httpx.AsyncClient() as client:
+        try:
+            response = await client.post(url, json=payload, timeout=30.0)
+            response.raise_for_status()
+            res_json = response.json()
+            reply = res_json["candidates"][0]["content"]["parts"][0]["text"]
+            return ChatResponse(reply=reply)
+        except Exception as e:
+            print(f"Gemini API Error: {str(e)}")
+            raise HTTPException(status_code=500, detail=f"Gemini API request failed: {str(e)}")
