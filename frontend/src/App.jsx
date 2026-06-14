@@ -35,7 +35,9 @@ export default function App() {
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
+  const [loadingStatus, setLoadingStatus] = useState("");
   const [uploading, setUploading] = useState(false);
+  const [uploadStatus, setUploadStatus] = useState("");
   const [dragOver, setDragOver] = useState(false);
   const fileInputRef = useRef(null);
   const messagesEndRef = useRef(null);
@@ -50,6 +52,20 @@ export default function App() {
       return;
     }
     setUploading(true);
+    setUploadStatus("📂 Reading PDF bytes...");
+
+    const uploadStatuses = [
+      "📂 Reading PDF bytes...",
+      "⚙️ Extracting text and parsing pages...",
+      "🔍 Validating document integrity...",
+      "🚀 Creating secure session on server..."
+    ];
+    let uploadIdx = 0;
+    const uploadInterval = setInterval(() => {
+      uploadIdx = Math.min(uploadIdx + 1, uploadStatuses.length - 1);
+      setUploadStatus(uploadStatuses[uploadIdx]);
+    }, 700);
+
     const formData = new FormData();
     formData.append("file", file);
     try {
@@ -67,6 +83,7 @@ export default function App() {
     } catch (e) {
       alert(e.message);
     } finally {
+      clearInterval(uploadInterval);
       setUploading(false);
     }
   };
@@ -84,6 +101,19 @@ export default function App() {
     setMessages(newMessages);
     setInput("");
     setLoading(true);
+    setLoadingStatus("🔍 Scanning PDF content...");
+
+    const statuses = [
+      "🔍 Scanning PDF content...",
+      "🧠 Analyzing relevant sections...",
+      "⚡ Formulating response with Gemini...",
+      "✍️ Polishing response..."
+    ];
+    let statusIdx = 0;
+    const interval = setInterval(() => {
+      statusIdx = Math.min(statusIdx + 1, statuses.length - 1);
+      setLoadingStatus(statuses[statusIdx]);
+    }, 1200);
 
     try {
       const history = newMessages
@@ -106,6 +136,7 @@ export default function App() {
     } catch (e) {
       setMessages(prev => [...prev, { role: "assistant", content: "Sorry, something went wrong. Please try again." }]);
     } finally {
+      clearInterval(interval);
       setLoading(false);
     }
   };
@@ -147,7 +178,7 @@ export default function App() {
             {uploading ? (
               <div style={styles.uploading}>
                 <div style={styles.spinner} />
-                <span>Reading PDF...</span>
+                <span>{uploadStatus}</span>
               </div>
             ) : (
               <>
@@ -186,8 +217,9 @@ export default function App() {
           {loading && (
             <div style={{ ...styles.bubble, ...styles.aiBubble }}>
               <div style={styles.aiLabel}>AI</div>
-              <div style={styles.dots}>
-                <span /><span /><span />
+              <div style={styles.loadingContainer}>
+                <div style={styles.spinnerSmall} />
+                <span style={styles.loadingText}>{loadingStatus}</span>
               </div>
             </div>
           )}
@@ -462,5 +494,24 @@ const styles = {
     background: "#2a2a38",
     color: "#444",
     cursor: "not-allowed",
+  },
+  loadingContainer: {
+    display: "flex",
+    alignItems: "center",
+    gap: "10px",
+    marginTop: "4px",
+  },
+  spinnerSmall: {
+    width: "14px",
+    height: "14px",
+    border: "2px solid #333",
+    borderTopColor: "#7c6fcd",
+    borderRadius: "50%",
+    animation: "spin 0.8s linear infinite",
+  },
+  loadingText: {
+    fontSize: "13px",
+    color: "#888",
+    fontStyle: "italic",
   },
 };
