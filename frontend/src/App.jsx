@@ -81,6 +81,15 @@ export default function App() {
     "Find anything about pricing"
   ];
 
+  const updateActiveConvMessages = (newMsgs) => {
+    setConversations(prev => prev.map(c => {
+      if (c.id === activeConvId) {
+        return { ...c, messages: newMsgs, updatedAt: new Date().toISOString() };
+      }
+      return c;
+    }));
+  };
+
   // Scroll to bottom of chat
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
