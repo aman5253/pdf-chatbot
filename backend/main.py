@@ -5,6 +5,7 @@ import httpx
 import pypdf
 import io
 import os
+import json
 from typing import Optional
 
 app = FastAPI(title="PDF Chatbot API")
@@ -58,11 +59,51 @@ async def upload_pdf(file: UploadFile = File(...)):
     session_id = str(uuid.uuid4())
     pdf_store[session_id] = text
 
+    # Generate custom suggestions using Gemini
+    api_key = os.environ.get("GEMINI_API_KEY")
+    suggestions = [
+        "Summarize this document",
+        "What are the key points?",
+        "Find anything about pricing"
+    ]
+    
+    if api_key:
+        suggest_prompt = f"""Analyze the following document text and suggest exactly 3 different, specific questions that a user might want to ask about this document. 
+The questions must be directly answerable from the document, concise (under 10 words), and relevant to the content.
+Return ONLY a valid JSON list of 3 strings. Do not return markdown, formatting, or extra text.
+
+Document text sample:
+{text[:4000]}"""
+        
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
+        payload = {
+            "contents": [{"parts": [{"text": suggest_prompt}]}]
+        }
+        
+        async with httpx.AsyncClient() as client:
+            try:
+                response = await client.post(url, json=payload, timeout=10.0)
+                if response.status_code == 200:
+                    res_json = response.json()
+                    raw_text = res_json["candidates"][0]["content"]["parts"][0]["text"].strip()
+                    # Clean up markdown if any
+                    if raw_text.startswith("```"):
+                        parts = raw_text.split("```")
+                        raw_text = parts[1]
+                        if raw_text.startswith("json"):
+                            raw_text = raw_text[4:]
+                    parsed = json.loads(raw_text.strip())
+                    if isinstance(parsed, list) and len(parsed) >= 3:
+                        suggestions = parsed[:3]
+            except Exception as e:
+                print(f"Failed to generate custom suggestions: {e}")
+
     return {
         "session_id": session_id,
         "filename": file.filename,
         "pages": len(reader.pages),
         "characters": len(text),
+        "suggestions": suggestions
     }
 
 
@@ -70,6 +111,7 @@ async def upload_pdf(file: UploadFile = File(...)):
 async def chat(req: ChatRequest):
     pdf_text = pdf_store.get(req.session_id)
     if not pdf_text:
+        # Check if we can extract session from request or database (currently in-memory)
         raise HTTPException(status_code=404, detail="Session not found. Please upload a PDF first.")
 
     system_prompt = f"""You are a helpful assistant that answers questions about a PDF document.
