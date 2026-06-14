@@ -31,8 +31,38 @@ function FileIcon() {
 }
 
 export default function App() {
-  const [session, setSession] = useState(null);
-  const [messages, setMessages] = useState([]);
+  const [session, setSession] = useState(() => {
+    try {
+      const saved = localStorage.getItem("docchat_session");
+      return saved ? JSON.parse(saved) : null;
+    } catch {
+      return null;
+    }
+  });
+  const [messages, setMessages] = useState(() => {
+    try {
+      const saved = localStorage.getItem("docchat_messages");
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [suggestions, setSuggestions] = useState(() => {
+    try {
+      const saved = localStorage.getItem("docchat_suggestions");
+      return saved ? JSON.parse(saved) : [
+        "Summarize this document",
+        "What are the key points?",
+        "Find anything about pricing"
+      ];
+    } catch {
+      return [
+        "Summarize this document",
+        "What are the key points?",
+        "Find anything about pricing"
+      ];
+    }
+  });
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [loadingStatus, setLoadingStatus] = useState("");
@@ -45,6 +75,30 @@ export default function App() {
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
+
+  useEffect(() => {
+    if (session) {
+      localStorage.setItem("docchat_session", JSON.stringify(session));
+    } else {
+      localStorage.removeItem("docchat_session");
+    }
+  }, [session]);
+
+  useEffect(() => {
+    if (messages.length > 0) {
+      localStorage.setItem("docchat_messages", JSON.stringify(messages));
+    } else {
+      localStorage.removeItem("docchat_messages");
+    }
+  }, [messages]);
+
+  useEffect(() => {
+    if (suggestions && suggestions.length > 0) {
+      localStorage.setItem("docchat_suggestions", JSON.stringify(suggestions));
+    } else {
+      localStorage.removeItem("docchat_suggestions");
+    }
+  }, [suggestions]);
 
   const handleFile = async (file) => {
     if (!file || !file.name.endsWith(".pdf")) {
@@ -76,6 +130,9 @@ export default function App() {
       }
       const data = await res.json();
       setSession(data);
+      if (data.suggestions && data.suggestions.length > 0) {
+        setSuggestions(data.suggestions);
+      }
       setMessages([{
         role: "assistant",
         content: `✅ Loaded **${data.filename}** (${data.pages} pages). Ask me anything about it!`
@@ -126,6 +183,7 @@ export default function App() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           session_id: session.session_id,
+          pdf_text: session.text,
           message: input,
           history,
         }),
@@ -142,65 +200,96 @@ export default function App() {
   };
 
   const reset = () => {
+    localStorage.removeItem("docchat_session");
+    localStorage.removeItem("docchat_messages");
+    localStorage.removeItem("docchat_suggestions");
     setSession(null);
     setMessages([]);
     setInput("");
+    setSuggestions([
+      "Summarize this document",
+      "What are the key points?",
+      "Find anything about pricing"
+    ]);
   };
 
   return (
-    <div style={styles.root}>
-      <div style={styles.sidebar}>
+    <div className="app-root" style={styles.root}>
+      <div className="app-sidebar" style={styles.sidebar}>
         <div style={styles.logo}>
           <span style={styles.logoMark}>⬡</span>
           <span style={styles.logoText}>DocChat</span>
         </div>
-        <p style={styles.tagline}>Ask questions about any PDF document using AI.</p>
+        <p className="tagline-text" style={styles.tagline}>Ask questions about any PDF document using AI.</p>
 
         {session ? (
-          <div style={styles.fileCard}>
-            <div style={styles.fileCardHeader}>
-              <FileIcon />
-              <span style={styles.fileName}>{session.filename}</span>
-            </div>
-            <div style={styles.fileMeta}>{session.pages} pages · {(session.characters / 1000).toFixed(1)}k chars</div>
-            <button style={styles.resetBtn} onClick={reset}>Upload another PDF</button>
-          </div>
-        ) : (
-          <div
-            style={{ ...styles.dropzone, ...(dragOver ? styles.dropzoneActive : {}) }}
-            onClick={() => fileInputRef.current?.click()}
-            onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
-            onDragLeave={() => setDragOver(false)}
-            onDrop={handleDrop}
-          >
-            <input ref={fileInputRef} type="file" accept=".pdf" style={{ display: "none" }}
-              onChange={e => handleFile(e.target.files[0])} />
-            {uploading ? (
-              <div style={styles.uploading}>
-                <div style={styles.spinner} />
-                <span>{uploadStatus}</span>
+          <>
+            {/* Desktop File Card */}
+            <div className="desktop-only" style={styles.fileCard}>
+              <div style={styles.fileCardHeader}>
+                <FileIcon />
+                <span style={styles.fileName}>{session.filename}</span>
               </div>
-            ) : (
-              <>
-                <div style={styles.uploadIcon}><UploadIcon /></div>
-                <p style={styles.dropText}>Drop a PDF here</p>
-                <p style={styles.dropSub}>or click to browse</p>
-              </>
-            )}
-          </div>
+              <div style={styles.fileMeta}>{session.pages} pages · {(session.characters / 1000).toFixed(1)}k chars</div>
+              <button style={styles.resetBtn} onClick={reset}>Upload another PDF</button>
+            </div>
+            
+            {/* Mobile Compact File Card */}
+            <div className="mobile-only mobile-compact-card">
+              <FileIcon />
+              <span className="mobile-compact-filename">{session.filename}</span>
+              <button className="mobile-reset-btn" onClick={reset} title="Upload another PDF">✕</button>
+            </div>
+          </>
+        ) : (
+          <>
+            {/* Desktop Dropzone */}
+            <div
+              className="desktop-only"
+              style={{ ...styles.dropzone, ...(dragOver ? styles.dropzoneActive : {}) }}
+              onClick={() => fileInputRef.current?.click()}
+              onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
+              onDragLeave={() => setDragOver(false)}
+              onDrop={handleDrop}
+            >
+              <input ref={fileInputRef} type="file" accept=".pdf" style={{ display: "none" }}
+                onChange={e => handleFile(e.target.files[0])} />
+              {uploading ? (
+                <div style={styles.uploading}>
+                  <div style={styles.spinner} />
+                  <span>{uploadStatus}</span>
+                </div>
+              ) : (
+                <>
+                  <div style={styles.uploadIcon}><UploadIcon /></div>
+                  <p style={styles.dropText}>Drop a PDF here</p>
+                  <p style={styles.dropSub}>or click to browse</p>
+                </>
+              )}
+            </div>
+
+            {/* Mobile Upload Button */}
+            <div className="mobile-only">
+              <input ref={fileInputRef} type="file" accept=".pdf" style={{ display: "none" }}
+                onChange={e => handleFile(e.target.files[0])} />
+              <button className="mobile-upload-btn" onClick={() => fileInputRef.current?.click()}>
+                {uploading ? "Uploading..." : "+ Upload PDF"}
+              </button>
+            </div>
+          </>
         )}
 
-        <div style={styles.tips}>
+        <div className="desktop-only sidebar-tips" style={styles.tips}>
           <p style={styles.tipsTitle}>Try asking:</p>
-          {["Summarize this document", "What are the key points?", "Find anything about pricing"].map(t => (
+          {suggestions.map(t => (
             <button key={t} style={styles.tipBtn}
               onClick={() => session && setInput(t)}>"{t}"</button>
           ))}
         </div>
       </div>
 
-      <div style={styles.main}>
-        <div style={styles.chatArea}>
+      <div className="app-main" style={styles.main}>
+        <div className="chat-area custom-scrollbar" style={styles.chatArea}>
           {messages.length === 0 && (
             <div style={styles.empty}>
               <span style={styles.emptyIcon}>📄</span>
@@ -214,6 +303,19 @@ export default function App() {
               <p style={styles.bubbleText}>{m.content}</p>
             </div>
           ))}
+          
+          {/* Welcome suggestions shown inside the chat log, perfect for mobile and desktop */}
+          {messages.length === 1 && (
+            <div className="welcome-suggestions">
+              {suggestions.map(t => (
+                <button key={t} className="suggestion-card"
+                  onClick={() => setInput(t)}>
+                  <span style={{ marginRight: "6px" }}>💡</span> {t}
+                </button>
+              ))}
+            </div>
+          )}
+
           {loading && (
             <div style={{ ...styles.bubble, ...styles.aiBubble }}>
               <div style={styles.aiLabel}>AI</div>
@@ -226,7 +328,7 @@ export default function App() {
           <div ref={messagesEndRef} />
         </div>
 
-        <div style={styles.inputRow}>
+        <div className="input-row" style={styles.inputRow}>
           <input
             style={styles.input}
             placeholder={session ? "Ask something about your PDF..." : "Upload a PDF first"}
