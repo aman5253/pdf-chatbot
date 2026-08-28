@@ -1,6 +1,14 @@
 import { useState, useRef, useEffect } from "react";
 
-const API_URL = import.meta.env.VITE_API_URL || "http://localhost:8000";
+// Backend base URL. Hosting env vars may still point at the retired Railway
+// deployment, so stale Railway URLs are ignored in favour of the Lovable backend.
+const DEFAULT_API_ORIGIN = "https://doc-whisperer-api.lovable.app";
+const RAW_API_URL = (import.meta.env.VITE_API_URL || "").trim();
+const API_ORIGIN = (!RAW_API_URL || /railway\.app/i.test(RAW_API_URL)
+  ? DEFAULT_API_ORIGIN
+  : RAW_API_URL).replace(/\/+$/, "");
+// Public API routes live under /api/public on the Lovable backend.
+const API_URL = `${API_ORIGIN}/api/public`;
 
 function UploadIcon() {
   return (
